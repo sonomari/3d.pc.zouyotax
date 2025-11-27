@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Gift Tax Simulator V6 (Stable)</title>
+    <style>
+        /* ベーススタイル */
+        body { margin: 0; overflow: hidden; background-color: #f4f4f9; font-family: "Helvetica Neue", Arial, sans-serif; }
+        
+        /* 左上の案内板 */
+        #info {
+            position: absolute; top: 10px; left: 10px;
+            background: rgba(255, 255, 255, 0.95);
+            padding: 15px; border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            pointer-events: none;
+            z-index: 100; color: #333;
+        }
+
+        /* --- PC画面のデザイン (ここが3D空間に表示されます) --- */
+        #pc-screen {
+            width: 720px; 
+            height: 580px; 
+            background: #ffffff;
+            border: 1px solid #ccc;
+            padding: 30px;
+            box-sizing: border-box;
+            /* 重要：ここを auto にしないとスクロールできません */
+            overflow-y: auto; 
+            color: #333;
+            /* 重要：3D空間でのマウス操作を許可 */
+            pointer-events: auto; 
+            display: flex;
+            flex-direction: column;
+        }
+
+        h2 { 
+            margin: 0 0 20px 0; padding-bottom: 10px; 
+            border-bottom: 3px solid #007bff; color: #007bff; 
+            font-size: 28px; text-align: center;
+        }
+        
+        .form-group { margin-bottom: 20px; }
+        label { display: block; font-weight: bold; margin-bottom: 8px; color: #555; font-size: 16px; }
+        
+        /* 入力欄を大きく */
+        select, input {
+            width: 100%; padding: 14px;
+            border: 2px solid #ddd; border-radius: 8px;
+            font-size: 18px; background: #fafafa;
+            box-sizing: border-box;
+        }
+        select:focus, input:focus { border-color: #007bff; outline: none; background: #fff; }
+
+        /* 計算結果エリア */
+        #result-area {
+            margin-top: auto; /* 下部に寄せる */
+            background: #fff0f0;
+            border: 3px solid #ffcccc;
+            padding: 20px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .res-label { font-size: 14px; color: #d9534f; }
+        .res-value { font-size: 52px; color: #d9534f; font-weight: 900; margin: 5px 0; letter-spacing: -2px; }
+        .res-detail { font-size: 14px; color: #666; text-align: left; border-top: 1px solid #ffcccc; padding-top: 10px; margin-top: 10px; }
+
+    </style>
+</head>
+<body>
+
+    <div id="info">
+        <h3>贈与税シミュレーター V6</h3>
+        <p>ドラッグ: 視点移動 / ホイール: ズーム</p>
+        <p><b>数値を変更すると即座に計算されます</b></p>
+    </div>
+
+    <div id="pc-screen">
+        <h2>Gift Tax Calculator</h2>
+        
+        <div class="form-group">
+            <label>1. 計算モード (Calculation Mode)</label>
+            <select id="calcMode" onchange="runCalc()">
+                <option value="general">暦年課税 (一般: 兄弟・夫婦など)</option>
+                <option value="special" selected>暦年課税 (特例: 祖父母/親→子・孫)</option>
+                <option value="seisan">相続時精算課税 (2500万控除)</option>
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label>2. 贈与額 (万円)</label>
+            <input type="number" id="inputAmount" value="500" min="0" oninput="runCalc()" placeholder="例: 500">
+        </div>
+
+        <div id="result-area">
+            <div class="res-label">贈与税額 (Tax Amount)</div>
+            <div class="res-value" id="taxValue">--- 円</div>
+            <div class="res-detail" id="taxDetail">計算準備完了</div>
+        </div>
+    </div>
+
+    <script>
+        // ページ読み込み時に一度計算を実行
+        window.onload = function() { runCalc(); };
+
+        function runCalc() {
+            const mode = document.getElementById('calcMode').value;
+            const val = document.getElementById('inputAmount').value;
+            const taxDisplay = document.getElementById('taxValue');
+            const detailDisplay = document.getElementById('taxDetail');
+
+            if (val === "" || val < 0) {
+                taxDisplay.innerText = "---";
+                detailDisplay.innerText = "正しい金額を入力してください";
+                return;
+            }
+
+            const amount = parseFloat(val) * 10000; // 万円 -> 円
+            let tax = 0;
+            let detail = "";
+
+            // 計算処理
+            if (mode === 'seisan') {
+                // 相続時精算課税
+                const deduction = 25000000;
+                const taxable = Math.max(0, amount - deduction);
+                tax = taxable * 0.20;
+                detail = `2500万円控除後、残額(${taxable.toLocaleString()}円) × 20%`;
+            } else {
+                // 暦年課税
+                const basicDeduction = 1100000;
+                const taxable = Math.max(0, amount - basicDeduction);
+                
+                if (taxable <= 0) {
+                    tax = 0;
+                    detail = "基礎控除(110万円)以下につき非課税";
+                } else {
+                    let rate = 0; 
+                    let ded = 0;
+                    const isSpecial = (mode === 'special');
+
+                    // 特例税率表
+                    if (isSpecial) {
+                        if (taxable <= 2000000) { rate = 0.10; ded = 0; }
+                        else if (taxable <= 4000000) { rate = 0.15; ded = 100000; }
+                        else if (taxable <= 6000000) { rate = 0.20; ded = 300000; }
+                        else if (taxable <= 10000000) { rate = 0.30; ded = 900000; }
+                        else if (taxable <= 15000000) { rate = 0.40; ded = 1900000; }
+                        else if (taxable <= 30000000) { rate = 0.45; ded = 2650000; }
+                        else if (taxable <= 45000000) { rate = 0.50; ded = 4150000; }
+                        else { rate = 0.55; ded = 6400000; }
+                    } else {
+                    // 一般税率表
+                        if (taxable <= 2000000) { rate = 0.10; ded = 0; }
+                        else if (taxable <= 3000000) { rate = 0.15; ded = 100000; }
+                        else if (taxable <= 4000000) { rate = 0.20; ded = 250000; }
+                        else if (taxable <= 6000000) { rate = 0.30; ded = 650000; }
+                        else if (taxable <= 10000000) { rate = 0.40; ded = 1250000; }
+                        else if (taxable <= 15000000) { rate = 0.45; ded = 1750000; }
+                        else if (taxable <= 30000000) { rate = 0.50; ded = 2500000; }
+                        else { rate = 0.55; ded = 4000000; }
+                    }
+                    tax = (taxable * rate) - ded;
+                    detail = `課税対象:${taxable.toLocaleString()}円 / 税率:${Math.round(rate*100)}%`;
+                }
+            }
+
+            taxDisplay.innerText = Math.floor(tax).toLocaleString() + " 円";
+            detailDisplay.innerText = detail;
+        }
+    </script>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
+
+        let camera, scene, renderer, cssRenderer, controls;
+
+        // ★★★ パソコンを上に持ち上げる高さの設定 ★★★
+        const UP_OFFSET = 180; // ここで高さを調整（数値を大きくするとさらに上がる）
+
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xf4f4f9);
+
+            // カメラの位置調整
+            // パソコンが高い位置にあるので、カメラもY軸を上げて、少し見上げる角度に
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1, 5000);
+            camera.position.set(0, 100 + UP_OFFSET, 900); 
+
+            // 1. CSS3D Renderer (画面操作用)
+            cssRenderer = new CSS3DRenderer();
+            cssRenderer.setSize(window.innerWidth, window.innerHeight);
+            cssRenderer.domElement.style.position = 'absolute';
+            cssRenderer.domElement.style.top = '0';
+            cssRenderer.domElement.style.zIndex = '1'; 
+            document.body.appendChild(cssRenderer.domElement);
+
+            // 2. WebGL Renderer (3D物体用)
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.domElement.style.position = 'absolute';
+            renderer.domElement.style.top = '0';
+            renderer.domElement.style.zIndex = '0';
+            document.body.appendChild(renderer.domElement);
+
+            // ライト
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
+            scene.add(ambientLight);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.5);
+            dirLight.position.set(10, 50, 10);
+            scene.add(dirLight);
+
+            // オブジェクト生成
+            createEnvironment();
+            createPC();
+
+            // コントロール設定
+            controls = new OrbitControls(camera, cssRenderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            
+            // ★重要★ カメラの回転中心（注視点）を、持ち上げたパソコンの中心に合わせる
+            controls.target.set(0, UP_OFFSET, 0);
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function createEnvironment() {
+            // 床のグリッド
+            const gridHelper = new THREE.GridHelper(3000, 60, 0xcccccc, 0xe5e5e5);
+            // 床の位置はずっと下に（浮遊感を避けるなら調整、ここでは空間確保のため下げる）
+            gridHelper.position.y = -300; 
+            scene.add(gridHelper);
+        }
+
+        function createPC() {
+            // PC本体 (WebGL)
+            const w = 740; const h = 600; const d = 40;
+            const geometry = new THREE.BoxGeometry(w, h, d);
+            const material = new THREE.MeshPhongMaterial({ color: 0xffffff }); 
+            const monitor = new THREE.Mesh(geometry, material);
+            
+            // ★位置設定：Y座標に UP_OFFSET を足す
+            monitor.position.set(0, 0 + UP_OFFSET, -d/2);
+            scene.add(monitor);
+
+            // HTML画面 (CSS3D)
+            const element = document.getElementById('pc-screen');
+            const object = new CSS3DObject(element);
+            // 画面も同じく持ち上げる
+            object.position.set(0, 0 + UP_OFFSET, 1); 
+            scene.add(object);
+            
+            // スタンド
+            const standGeo = new THREE.BoxGeometry(180, 250, 40);
+            const stand = new THREE.Mesh(standGeo, material);
+            stand.position.set(0, -350 + UP_OFFSET, -40); // モニターの下
+            scene.add(stand);
+            
+            // 台座
+            const baseGeo = new THREE.BoxGeometry(350, 20, 250);
+            const base = new THREE.Mesh(baseGeo, material);
+            base.position.set(0, -460 + UP_OFFSET, -40);
+            scene.add(base);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            cssRenderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+            cssRenderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
